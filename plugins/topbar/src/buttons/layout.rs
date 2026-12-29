@@ -27,7 +27,7 @@ fn measured(w: i32, inset: i32, thickness: i32) -> Layout {
         let start_w = mac::start_w();
         let n = primary_n() as i32;
         let a0 = mac::apps_x0();
-        let room = (apps.0 - mac::divider_room() - a0).max(0);
+        let room = (apps.0 - crate::yamusic_slot::width() - mac::divider_room() - a0).max(0);
         let bw = fit::dock_cell(n - 1, room, mac::cell(), sc(16));
         let btn_x = (0..n).map(|i| if i == 0 { pad } else { a0 + (i - 1) * bw }).collect();
         let btn_w = (0..n).map(|i| if i == 0 { start_w } else { bw }).collect();
@@ -61,7 +61,7 @@ fn measured(w: i32, inset: i32, thickness: i32) -> Layout {
     } else {
         (clock, power, sys, wid, apps)
     };
-    let row_stop = if winrust_common::style::caelestia() { clock.0 } else { apps.0 };
+    let row_stop = (if winrust_common::style::caelestia() { clock.0 } else { apps.0 }) - crate::yamusic_slot::width();
     let sl = i18n::style::start_left();
     let btns_len = primary_n() as i32;
     let lead = lead_keys().len() as i32;
@@ -155,6 +155,7 @@ pub(crate) unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> i32 {
     // a side bar runs the same layout along its height
     let cross = x;
     let (x, l) = (if vert() { y } else { x }, client_layout(r));
+    if crate::yamusic_slot::width() > 0 && x >= l.apps.0 - crate::yamusic_slot::width() && x < l.apps.0 { return NONE; }
     let (sl, gear) = (i18n::style::start_left(), gear_on_bar());
     if mac_dock() {
         let n = primary_n() as i32;
@@ -174,7 +175,7 @@ pub(crate) unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> i32 {
             return BELL;
         }
         let a0 = mac::apps_x0();
-        let apps_end = (a0 + (n - 1) * l.bw).min(l.apps.0 - mac::divider_room());
+        let apps_end = (a0 + (n - 1) * l.bw).min(l.apps.0 - crate::yamusic_slot::width() - mac::divider_room());
         if n > 1 && l.bw > 0 && x >= a0 && x < apps_end {
             return 1 + (x - a0) / l.bw;
         }

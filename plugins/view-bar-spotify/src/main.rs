@@ -1,6 +1,6 @@
 //! View Bar Spotify, por jefimdev: o que esta tocando, dentro da barra do WinRust.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod app; mod backdrop; mod bars; mod clip; mod cover; mod customize; mod design; mod gfx; mod gpu; mod hotkeys; mod media; mod mirror; mod scene; mod settings; mod theme; mod title; mod volume; mod widget;
+mod app; mod backdrop; mod bars; mod clip; mod cover; mod customize; mod design; mod gfx; mod gpu; mod hotkeys; mod media; mod mirror; mod scene; mod settings; mod theme; mod title; mod volume; mod widget; mod yamusic;
 
 use std::{io::Write, sync::OnceLock};
 use windows::{Win32::{Globalization::GetUserDefaultUILanguage, System::Threading::*, UI::HiDpi::*}, core::*};
@@ -21,7 +21,8 @@ pub fn log(text: &str) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let back = args.iter().position(|a| a == "--fundo").map(|i| args.get(i + 1).and_then(|p| p.parse().ok()).unwrap_or(0));
+    if args.iter().any(|a| a == "--fundo") { return; }
+    let back: Option<u32> = None;
     unsafe {
         if args.iter().any(|a| a == "--close") {
             if let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, w!("ViewBarSpotify.rust.close")) { let _ = SetEvent(e); }

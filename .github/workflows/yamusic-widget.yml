@@ -1,0 +1,35 @@
+name: Build YaMusic WinRust v0.9.1 Widget
+on:
+  push:
+    branches: [yamusic-rs-v0.9.1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  widget:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test widget
+        run: cargo test --locked -p view-bar-spotify --release
+      - name: Build widget
+        run: cargo build --locked -p view-bar-spotify --release
+      - name: Build taskbar with reserved media slot
+        run: cargo build --locked -p topbar --release
+      - name: Test reserved slot geometry
+        run: cargo test --locked -p topbar --bin topbar --release yamusic_slot::tests
+      - name: Package reversible update
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist
+          Copy-Item target/release/view-bar-spotify.exe,target/release/topbar.exe dist/
+          Copy-Item scripts/yamusic-widget/* dist/
+          Copy-Item LICENSE-MIT, LICENSE-APACHE dist/
+          Get-FileHash dist/*.exe -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Set-Content dist/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YaMusic-WinRust-v0.9.1
+          path: dist/

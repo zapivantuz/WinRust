@@ -282,8 +282,11 @@ pub(super) unsafe fn on_timer(hwnd: HWND, wp: WPARAM) {
                 i18n::shortcuts::reload(); // a safety net for a missed broadcast, kept off the hook thread
                 quiet::reload(); // the same
             }
+            let slot_changed = crate::yamusic_slot::poll(hwnd);
             fs_update(hwnd); // style switches (auto-hide, dock) take effect without a window event
             keep_in_place(hwnd);
+            crate::yamusic_slot::publish(hwnd);
+            if slot_changed { InvalidateRect(hwnd, null(), 0); }
             repaint_if_changed(hwnd, true);
         }
     }

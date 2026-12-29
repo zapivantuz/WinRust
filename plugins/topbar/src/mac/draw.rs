@@ -58,7 +58,7 @@ pub(crate) unsafe fn paint(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
 
     // the apps: a tile behind the one in front, a short line under each running one
     let a0 = apps_x0();
-    let apps_limit = (l.apps.0 - divider_room()).max(a0);
+    let apps_limit = (l.apps.0 - crate::yamusic_slot::width() - divider_room()).max(a0);
     let app_rest = if l.bw >= cell() {
         rest
     } else {

@@ -11,6 +11,16 @@ fn rect(h: HWND) -> Option<RECT> { let mut r = RECT::default(); unsafe { GetWind
 /// Falso quando a barra na tela e a do Windows.
 pub fn winrust() -> bool { find(w!("topbar")).is_some() }
 
+/// Exact primary slot published by the modified WinRust topbar.
+pub fn reserved(bar: &Bar) -> Option<(i32, i32)> {
+    let (l,r) = unsafe {
+        (GetPropW(bar.hwnd, w!("YaMusicRS.Plus.SlotLeft.v1")).0 as isize,
+         GetPropW(bar.hwnd, w!("YaMusicRS.Plus.SlotRight.v1")).0 as isize)
+    };
+    if l < 1 || r <= l || r > (bar.rect.right - bar.rect.left + 1) as isize { return None; }
+    Some((bar.rect.left + l as i32 - 1, bar.rect.left + r as i32 - 1))
+}
+
 /// True when the bar is the Oxid dock: a short, floating bar that does not span the monitor.
 pub fn oxid(bar: &Bar) -> bool {
     if !winrust() { return false }
