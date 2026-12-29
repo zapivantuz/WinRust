@@ -1,7 +1,7 @@
 //! O widget de uma barra: estado, animacoes, desenho e mouse. As medidas sao em DIP (1 = um pixel a 100%).
 use crate::{app::{App, post_close}, bars, design::*, gfx::*, media::{self, Do, Repeat}, settings, t, theme::Rgb};
 use std::time::{Duration, Instant};
-use windows::Win32::{Foundation::*, Graphics::Direct2D::ID2D1Bitmap, UI::WindowsAndMessaging::*};
+use windows::Win32::{Foundation::*, Graphics::Direct2D::ID2D1Bitmap, UI::{Input::KeyboardAndMouse::ReleaseCapture, WindowsAndMessaging::*}};
 use windows_numerics::Matrix3x2;
 use windows::core::w;
 
@@ -32,10 +32,11 @@ impl Anim {
 enum Later { Open(u32), Opened(u32), Wave(u32), Gone(u32), Left(u32), Card(u32), Toast(u32) }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Hit { None, Body, Disc, Seek, Like, Dislike, Wave, Prev, Play, Next, Shuffle, Repeat }
+pub enum Hit { None, Body, Disc, Seek, Like, Dislike, Wave, Prev, Play, Next, Volume, Shuffle, Repeat }
 
-const CONTROLS: [Hit; 6] = [Hit::Like, Hit::Dislike, Hit::Wave, Hit::Prev, Hit::Play, Hit::Next];
-const CONTROL_WIDTH: f64 = 120.0;
+const CONTROLS: [Hit; 7] = [Hit::Like, Hit::Dislike, Hit::Wave, Hit::Prev, Hit::Play, Hit::Next, Hit::Volume];
+const CONTROL_STEP: f64 = 18.0;
+const CONTROL_WIDTH: f64 = CONTROL_STEP * CONTROLS.len() as f64;
 
 pub struct Widget {
     pub index: usize, pub hwnd: HWND,
@@ -306,7 +307,7 @@ impl Widget {
         let pic = if glass { h - 7.0 } else { h - 6.0 };
         if self.cover.is_none() && let Some(c) = &app.m.cover { self.cover = app.gfx.bitmap(&c.small((pic * s).round() as usize)) }
         let (wide, y) = (px(self.pill.now()), px((self.h as f64 / s - h) / 2.0));
-        let x = WIDE - wide;
+        let x = self.w as f64 / s - wide;
         let round = if glass { h / 2.0 } else if th.square { 0.0 } else { 8.0 };
         let info = self.info.now();
         let _ = app.gfx.paint(surface, s, |g| g.clip(rc(x, y, wide, h), || {
@@ -330,9 +331,9 @@ impl Widget {
 
             if self.level != Level::Disc {
                 let (rx, mid) = (x + self.wide - 2.0 - CONTROL_WIDTH, y + (h - 3.0) / 2.0);
-                let local = crate::yamusic::read(&app.m);
+                let local = app.music_volume.snapshot;
                 for (i, hit) in CONTROLS.into_iter().enumerate() {
-                    let cx = rx + 20.0 * i as f64 + 10.0;
+                    let cx = rx + CONTROL_STEP * (i as f64 + 0.5);
                     let ra = info;
                     match hit {
                         Hit::Like | Hit::Dislike | Hit::Wave => {
@@ -348,6 +349,12 @@ impl Widget {
                                 g.shape(icon, cx - 6.0, mid - 5.0, 1.0, if active { app.accent } else { th.text }, alpha, Some(1.25));
                             }
                         }
+                        Hit::Volume => {
+                            let value = app.music_volume.value;
+                            let icon = if value == Some(0) { &app.icons.muted } else { &app.icons.speaker };
+                            let alpha = if value.is_some() { ra } else { ra * 0.28 };
+                            g.shape(icon, cx - 6.5, mid - 5.5, 1.0, th.text, alpha, Some(1.15));
+                        }
                         Hit::Play => {
                             g.rect(rc(cx - 9.0, mid - 9.0, 18.0, 18.0), 9.0, app.accent, ra);
                             let icon = if app.m.playing { &app.icons.pause } else { &app.icons.play };
@@ -358,7 +365,7 @@ impl Widget {
                 }
             }
 
-            let (lh, lw) = (self.line_h.now(), self.wide - (h + 5.0) - if glass { h / 2.0 } else { 6.0 });
+            let (lh, lw) = (self.line_h.now(), self.wide - CONTROL_STEP - (h + 5.0) - if glass { h / 2.0 } else { 6.0 });
             let ly = y + h - if glass { 3.0 } else { 1.0 } - lh;
             let la = info * self.line_a.now();
             if self.level == Level::Full && lw > 0.0 {
@@ -389,16 +396,29 @@ impl Widget {
         (RECT { left: self.x + self.w - w, top, right: self.x + self.w, bottom: top + h }, s, self.top)
     }
 
+    /// Actual speaker button rectangle, in screen coordinates.
+    pub fn volume_button_rect(&self) -> Option<(RECT, f64, bool)> {
+        if !self.visible || !self.expanded || !self.controls || self.level == Level::Disc { return None; }
+        let (pill, scale, top) = self.pill_rect();
+        let right = pill.right - (2.0 * scale).round() as i32;
+        Some((RECT {
+            left: right - (CONTROL_STEP * scale).round() as i32,
+            right,
+            top: self.y,
+            bottom: self.y + self.h,
+        }, scale, top))
+    }
+
     // ---------- mouse ----------
 
     fn hit(&self, app: &App, x: i32, y: i32) -> Hit {
-        let (x, y) = (x as f64 / self.scale - (WIDE - self.pill.now()), y as f64 / self.scale - (self.h as f64 / self.scale - self.small) / 2.0);
+        let (x, y) = (x as f64 / self.scale - (self.w as f64 / self.scale - self.pill.now()), y as f64 / self.scale - (self.h as f64 / self.scale - self.small) / 2.0);
         let h = self.small;
         if x < 0.0 || x >= self.pill.now() || y < -3.0 || y > h + 3.0 { return Hit::None }
         if self.level != Level::Disc && self.expanded {
-            if self.level == Level::Full && y >= h - 4.0 && x >= h + 5.0 && x <= self.wide - 6.0 { return Hit::Seek }
+            if self.level == Level::Full && y >= h - 4.0 && x >= h + 5.0 && x <= self.wide - CONTROL_STEP - 6.0 { return Hit::Seek }
             let rx = self.wide - 2.0 - CONTROL_WIDTH;
-            if self.controls && x >= rx && x < rx + CONTROL_WIDTH { return CONTROLS[((x - rx) / 20.0) as usize] }
+            if self.controls && x >= rx && x < rx + CONTROL_WIDTH { return CONTROLS[((x - rx) / CONTROL_STEP) as usize] }
         }
         if x < h { Hit::Disc } else { Hit::Body }
     }
@@ -416,7 +436,7 @@ impl Widget {
             self.line_h.go(if hit == Hit::Seek { 4.0 } else { 2.0 }, 120, 0);
             self.hot = hit;
         }
-        unsafe { SetCursor(LoadCursorW(None, if matches!(hit, Hit::Seek | Hit::Disc | Hit::Like | Hit::Dislike | Hit::Wave | Hit::Prev | Hit::Play | Hit::Next) { IDC_HAND } else { IDC_ARROW }).ok()); }
+        unsafe { SetCursor(LoadCursorW(None, if matches!(hit, Hit::Seek | Hit::Disc | Hit::Like | Hit::Dislike | Hit::Wave | Hit::Prev | Hit::Play | Hit::Next | Hit::Volume) { IDC_HAND } else { IDC_ARROW }).ok()); }
     }
 
     pub fn mouse_leave(&mut self, app: &mut App) {
@@ -446,8 +466,8 @@ impl Widget {
         self.down = Some((hit, x, self.x));
         self.down_track = app.m.track;
         if hit == Hit::Seek {
-            let lx = x as f64 / self.scale - (WIDE - self.pill.now()) - self.small - 5.0;
-            media::send(Do::Seek(lx / (self.wide - self.small - 5.0 - if app.glass { self.small / 2.0 } else { 6.0 })));
+            let lx = x as f64 / self.scale - (self.w as f64 / self.scale - self.pill.now()) - self.small - 5.0;
+            media::send(Do::Seek(lx / (self.wide - CONTROL_STEP - self.small - 5.0 - if app.glass { self.small / 2.0 } else { 6.0 })));
         }
     }
 
@@ -464,6 +484,7 @@ impl Widget {
             Hit::Like => crate::yamusic::command(&app.m, 1),
             Hit::Dislike => crate::yamusic::command(&app.m, 2),
             Hit::Wave => crate::yamusic::command(&app.m, 3),
+            Hit::Volume => app.music_volume.toggle(&app.m),
             Hit::Body | Hit::Disc => app.open_player(),
             _ => press(hit),
         }
@@ -481,6 +502,156 @@ fn slide(t: f64, extra: f64) -> f64 {
 
 pub fn press(hit: Hit) {
     media::send(match hit { Hit::Prev => Do::Prev, Hit::Play => Do::Toggle, Hit::Next => Do::Next, Hit::Shuffle => Do::Shuffle, Hit::Repeat => Do::Repeat, _ => return });
+}
+
+// A single no-activate popup in the same widget process. Allocate its surface only on hover.
+const VOLUME_W: f64 = 42.0;
+const VOLUME_H: f64 = 116.0;
+const VOLUME_TOP: f64 = 29.0;
+const VOLUME_BOTTOM: f64 = 104.0;
+
+fn volume_at(y: f64) -> u8 {
+    ((VOLUME_BOTTOM - y) / (VOLUME_BOTTOM - VOLUME_TOP) * 100.0)
+        .round().clamp(0.0, 100.0) as u8
+}
+
+fn contains(r: RECT, p: POINT) -> bool {
+    p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+}
+
+pub struct VolumePopup {
+    pub hwnd: HWND,
+    owner: Option<usize>,
+    surface: Option<Surface>,
+    scale: f64,
+    keep_until: Instant,
+    dragging: bool,
+    last_change: Option<Instant>,
+    painted: Option<(u8, i32, i32, i32, i32, Rgb, Rgb, Rgb)>,
+}
+
+impl VolumePopup {
+    pub fn new(hwnd: HWND) -> Self {
+        Self {
+            hwnd, owner: None, surface: None, scale: 1.0, keep_until: Instant::now(),
+            dragging: false, last_change: None, painted: None,
+        }
+    }
+
+    fn close(&mut self) {
+        if self.dragging { unsafe { let _ = ReleaseCapture(); } }
+        if self.owner.take().is_some() {
+            unsafe { let _ = ShowWindow(self.hwnd, SW_HIDE); }
+        }
+        self.surface = None;
+        self.painted = None;
+        self.dragging = false;
+    }
+
+    pub fn update(&mut self, app: &App, widgets: &[Widget]) -> bool {
+        let Some(value) = app.music_volume.value else { self.close(); return false; };
+        if app.menu_open() || app.hidden { self.close(); return false; }
+        let mut cursor = POINT::default();
+        if unsafe { GetCursorPos(&mut cursor) }.is_err() { self.close(); return false; }
+        let hovered = widgets.iter().enumerate().find(|(_, w)| {
+            w.hot == Hit::Volume && w.volume_button_rect().is_some_and(|(r, ..)| contains(r, cursor))
+        });
+        if !self.dragging {
+            if let Some((i, _)) = hovered {
+                self.owner = Some(i);
+                self.keep_until = Instant::now() + Duration::from_millis(320);
+            }
+        }
+        let Some(w) = self.owner.and_then(|i| widgets.get(i)) else { return false; };
+        let Some((button, s, top)) = w.volume_button_rect() else { self.close(); return false; };
+        let monitor = crate::app::screen(w.hwnd);
+        let (width, height) = ((VOLUME_W * s).round() as i32, (VOLUME_H * s).round() as i32);
+        let x = ((button.left + button.right - width) / 2)
+            .clamp(monitor.left, (monitor.right - width).max(monitor.left));
+        let gap = (2.0 * s).round() as i32;
+        let y = if top { button.bottom + gap } else { button.top - gap - height };
+        let y = y.clamp(monitor.top, (monitor.bottom - height).max(monitor.top));
+        let panel = RECT { left: x, top: y, right: x + width, bottom: y + height };
+        if contains(button, cursor) || contains(panel, cursor) || self.dragging {
+            self.keep_until = Instant::now() + Duration::from_millis(320);
+        } else if Instant::now() >= self.keep_until {
+            self.close();
+            return false;
+        }
+        self.scale = s;
+        if self.surface.as_ref().is_none_or(|f| f.w != width || f.h != height) {
+            self.surface = Surface::new(width, height).ok();
+            self.painted = None;
+        }
+        let Some(surface) = &self.surface else { self.close(); return false; };
+        let th = &app.theme;
+        let key = (value, x, y, width, height, th.bg, th.line, th.text);
+        if self.painted != Some(key) {
+            let g = &app.gfx;
+            let label = g.text(&format!("{value}%"), &app.font, 11.0, true, None, VOLUME_W, 1.0);
+            let cy = VOLUME_BOTTOM - (VOLUME_BOTTOM - VOLUME_TOP) * f64::from(value) / 100.0;
+            let cx = VOLUME_W / 2.0;
+            if g.paint(surface, s, |g| {
+                let r = rc(0.5, 0.5, VOLUME_W - 1.0, VOLUME_H - 1.0);
+                g.rect(r, 8.0, th.bg, 1.0);
+                g.border(r, 8.0, th.line, 1.0);
+                if let Some(t) = &label {
+                    g.write(&label, (VOLUME_W - t.width) / 2.0, 7.0, th.text, 1.0, false);
+                }
+                g.rect(rc(cx - 2.0, VOLUME_TOP, 4.0, VOLUME_BOTTOM - VOLUME_TOP), 2.0, th.dim, 0.65);
+                if value > 0 {
+                    g.rect(rc(cx - 2.0, cy, 4.0, VOLUME_BOTTOM - cy), 2.0, app.accent, 1.0);
+                }
+                g.rect(rc(cx - 4.5, cy - 4.5, 9.0, 9.0), 4.5, app.accent, 1.0);
+            }).is_ok() {
+                surface.show(self.hwnd, x, y, 1.0);
+                unsafe {
+                    if !IsWindowVisible(self.hwnd).as_bool() {
+                        let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                        let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    }
+                }
+                self.painted = Some(key);
+            }
+        }
+        true
+    }
+
+    // Capture permits dragging past the ends; release always commits the final value.
+    pub fn begin(&mut self, y: i32) -> Option<u8> {
+        if self.owner.is_none() || y as f64 / self.scale < VOLUME_TOP - 6.0 { return None; }
+        self.dragging = true;
+        self.last_change = Some(Instant::now());
+        Some(volume_at(y as f64 / self.scale))
+    }
+
+    pub fn drag(&mut self, y: i32) -> Option<u8> {
+        if !self.dragging || self.last_change.is_some_and(|t| t.elapsed() < Duration::from_millis(45)) { return None; }
+        self.last_change = Some(Instant::now());
+        Some(volume_at(y as f64 / self.scale))
+    }
+
+    pub fn release(&mut self, y: i32) -> Option<u8> {
+        if !std::mem::take(&mut self.dragging) { return None; }
+        Some(volume_at(y as f64 / self.scale))
+    }
+
+    pub fn cancel(&mut self) { self.dragging = false; }
+}
+
+#[cfg(test)]
+mod volume_tests {
+    use super::*;
+    #[test]
+    fn volume_slider_endpoints_and_midpoint() {
+        assert_eq!(volume_at(VOLUME_TOP), 100);
+        assert_eq!(volume_at(VOLUME_BOTTOM), 0);
+        assert_eq!(volume_at((VOLUME_TOP + VOLUME_BOTTOM) / 2.0), 50);
+        assert_eq!(volume_at(-100.0), 100);
+        assert_eq!(volume_at(1000.0), 0);
+        assert_eq!(CONTROLS.last(), Some(&Hit::Volume));
+        assert_eq!(CONTROL_WIDTH, 126.0);
+    }
 }
 
 /// Cartao com a capa grande, acima da pilula (ou abaixo, com a barra no topo).

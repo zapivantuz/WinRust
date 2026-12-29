@@ -12,7 +12,14 @@ Based on View Bar Spotify by jefimdev (WinRust MIT / Apache-2.0).
    access is required. Restart using the existing WinRust startup mechanism.
    Restore the original topbar.exe in the same manner if needed. Do not mix
    this binary with other WinRust versions. Do not disable Defender.
-4. To restore the original, run Restore-Original.cmd. An update of WinRust may overwrite the widget.
+4. To restore the original, run Restore-Original.cmd. To undo the latest replacement,
+   run Restore-Previous.cmd. Both leave the topbar untouched.
+5. For existing working YaMusic/WinRust integrations, this volume-only update needs
+   only the new YaMusic RS Plus client and Install-Widget.cmd from this archive.
+   DO NOT replace topbar.exe again; the slot protocol and 232 px width are unchanged.
+   Hover the speaker after Next for the vertical slider, click to mute/restore,
+   or use the wheel (5% per notch). If the new client is not yet running or opt-in
+   is disabled, the speaker is dimmed. Volume only affects YaMusic. An update of WinRust may overwrite the widget.
 
 The replacement uses the existing widget's in-bar layered surface and native reserved space (with the companion topbar),
 not a floating mini-player above the bar. At 100% DPI the maximum width is 232 px.

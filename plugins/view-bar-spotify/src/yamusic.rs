@@ -12,6 +12,7 @@ pub struct Now {
     pub liked: bool,
     pub disliked: bool,
     pub wave: bool,
+    pub volume: Option<u8>,
 }
 
 pub fn matches(id: &str) -> bool {
@@ -49,22 +50,96 @@ pub fn read(snap: &Snap) -> Option<Now> {
         liked: t.GetNamedBoolean(h!("liked")).unwrap_or(false),
         disliked: t.GetNamedBoolean(h!("disliked")).unwrap_or(false),
         wave: t.GetNamedBoolean(h!("wave_available")).unwrap_or(false),
+        volume: doc.GetNamedNumber(h!("volume_percent")).ok()
+            .filter(|v| v.is_finite() && (0.0..=100.0).contains(v) && v.fract() == 0.0)
+            .map(|v| v as u8),
     })
 }
 
 /// The receiver also verifies that the action is enabled and the track key
 /// still matches. Never send a pointer or string across process boundaries.
 pub fn command(snap: &Snap, code: usize) {
-    if crate::media::testing() || !(1..=4).contains(&code) { return }
-    let Some(n) = read(snap) else { return };
-    if code == 3 && !n.wave { return }
+    let _ = send(snap, code);
+}
+
+pub fn set_volume(snap: &Snap, percent: u8) -> bool {
+    percent <= 100 && send(snap, 100 + usize::from(percent))
+}
+
+fn send(snap: &Snap, code: usize) -> bool {
+    if crate::media::testing() || !((1..=4).contains(&code) || (100..=200).contains(&code)) { return false; }
+    let Some(n) = read(snap) else { return false; };
+    if (code == 3 && !n.wave) || (code >= 100 && n.volume.is_none()) { return false; }
     unsafe {
-        let Ok(hwnd) = FindWindowW(w!("yamusic_rs_plus_smtc"), None) else { return };
+        let Ok(hwnd) = FindWindowW(w!("yamusic_rs_plus_smtc"), None) else { return false; };
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid != n.pid { return }
+        if pid != n.pid { return false; }
         let msg = RegisterWindowMessageW(w!("YaMusicRS.Plus.TaskbarCommand.v1"));
-        if msg != 0 { let _ = PostMessageW(Some(hwnd), msg, WPARAM(code), LPARAM(n.key as isize)); }
+        msg != 0 && PostMessageW(Some(hwnd), msg, WPARAM(code), LPARAM(n.key as isize)).is_ok()
+    }
+}
+
+/// Widget UI state; optimistic during dragging, then reconciled with the actual client.
+pub struct VolumeState {
+    pub value: Option<u8>,
+    pub snapshot: Option<Now>,
+    last_nonzero: u8,
+    pending: Option<(u8, std::time::Instant)>,
+    last_read: Option<std::time::Instant>,
+    track: u32,
+}
+
+impl VolumeState {
+    pub fn new() -> Self {
+        Self {
+            value: None, snapshot: None, pending: None, last_read: None, track: u32::MAX,
+            last_nonzero: crate::settings::text("yamusic_last_volume")
+                .and_then(|v| v.parse::<u8>().ok()).filter(|v| (1..=100).contains(v)).unwrap_or(50),
+        }
+    }
+
+    pub fn refresh(&mut self, snap: &Snap) {
+        use std::time::{Duration, Instant};
+        if self.track != snap.track {
+            self.track = snap.track;
+            self.pending = None;
+            self.last_read = None;
+            self.value = None;
+            self.snapshot = None;
+        }
+        if self.last_read.is_some_and(|at| at.elapsed() < Duration::from_millis(220)) { return; }
+        self.last_read = Some(Instant::now());
+        self.snapshot = read(snap);
+        let value = self.snapshot.and_then(|n| n.volume);
+        if let Some((wanted, at)) = self.pending {
+            if value != Some(wanted) && value.is_some() && at.elapsed() < Duration::from_millis(1000) { return; }
+            self.pending = None;
+        }
+        self.value = value;
+        if let Some(v) = value.filter(|v| *v > 0) { self.last_nonzero = v; }
+    }
+
+    pub fn set(&mut self, snap: &Snap, v: u8) {
+        let Some(old) = self.value else { return; };
+        let v = v.min(100);
+        if old == v || !set_volume(snap, v) { return; }
+        if v == 0 && old > 0 {
+            self.last_nonzero = old;
+            crate::settings::set("yamusic_last_volume", Some(&old.to_string()));
+        } else if v > 0 {
+            self.last_nonzero = v;
+        }
+        self.value = Some(v);
+        self.pending = Some((v, std::time::Instant::now()));
+    }
+
+    pub fn toggle(&mut self, snap: &Snap) {
+        if let Some(v) = self.value { self.set(snap, if v == 0 { self.last_nonzero } else { 0 }); }
+    }
+
+    pub fn step(&mut self, snap: &Snap, steps: i32) {
+        if let Some(v) = self.value { self.set(snap, (i32::from(v) + steps).clamp(0, 100) as u8); }
     }
 }
 

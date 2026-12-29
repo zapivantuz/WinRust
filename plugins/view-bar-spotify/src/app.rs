@@ -1,5 +1,5 @@
 //! Liga tudo: janelas, avisos do Windows, atalhos e o que cada item do menu faz.
-use crate::{backdrop, bars, cover, customize, design::*, gfx::*, hotkeys, media::{self, Snap}, settings, theme::{self, Rgb, Theme}, volume, widget::*};
+use crate::{backdrop, bars, cover, customize, design::*, gfx::*, hotkeys, media::{self, Snap}, settings, theme::{self, Rgb, Theme}, widget::*};
 use std::{cell::RefCell, process::{Child, Command}, sync::{Arc, atomic::{AtomicIsize, Ordering::Relaxed}}, time::{Duration, Instant}};
 use windows::{Win32::{Foundation::*, Graphics::{Direct2D::*, Gdi::*}, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, Shell::ShellExecuteW, WindowsAndMessaging::*}}, core::*};
 
@@ -10,13 +10,13 @@ const WM_PICK: u32 = WM_APP + 4;
 const FRAME: usize = 1;
 const SLOW: usize = 2;
 
-pub struct Icons { pub heart: ID2D1PathGeometry, pub dislike: ID2D1PathGeometry, pub wave: ID2D1PathGeometry, pub prev: ID2D1PathGeometry, pub next: ID2D1PathGeometry, pub play: ID2D1PathGeometry, pub pause: ID2D1PathGeometry, pub arrow: ID2D1PathGeometry, pub note: ID2D1PathGeometry, pub logo: [ID2D1PathGeometry; 3], pub shuffle: Option<Text>, pub repeat: Option<Text>, pub once: Option<Text> }
+pub struct Icons { pub speaker: ID2D1PathGeometry, pub muted: ID2D1PathGeometry, pub heart: ID2D1PathGeometry, pub dislike: ID2D1PathGeometry, pub wave: ID2D1PathGeometry, pub prev: ID2D1PathGeometry, pub next: ID2D1PathGeometry, pub play: ID2D1PathGeometry, pub pause: ID2D1PathGeometry, pub arrow: ID2D1PathGeometry, pub note: ID2D1PathGeometry, pub logo: [ID2D1PathGeometry; 3], pub shuffle: Option<Text>, pub repeat: Option<Text>, pub once: Option<Text> }
 
 pub struct App {
     pub gfx: Gfx, pub m: Arc<Snap>, pub theme: Theme, pub accent: Rgb, pub glass: bool, pub font: String, pub icons: Icons, pub ring: Option<ID2D1Bitmap>,
     pub started: Instant, pub hidden: bool, main: HWND, wheel: i32,
     // janelas emprestadas para fora durante o uso delas
-    card: RefCell<Card>, menu: RefCell<Menu>, menu_on: bool, back: Back,
+    card: RefCell<Card>, volume_popup: RefCell<VolumePopup>, pub music_volume: crate::yamusic::VolumeState, menu: RefCell<Menu>, menu_on: bool, back: Back,
 }
 
 /// O processo do fundo 3D.
@@ -41,12 +41,14 @@ fn window(class: PCWSTR, title: PCWSTR, active: bool) -> Result<HWND> {
 }
 
 impl App {
-    fn new(main: HWND, card: HWND, menu: HWND, sub: HWND) -> Result<App> {
+    fn new(main: HWND, card: HWND, volume_popup: HWND, menu: HWND, sub: HWND) -> Result<App> {
         let g = Gfx::new()?;
         let p = |s| g.path(s);
         let fluent = g.font(&["Segoe Fluent Icons".into(), "Segoe MDL2 Assets".into()]);
         let sign = |s| g.text(s, &fluent, 13.0, false, None, 50.0, 1.0);
         let icons = Icons {
+            speaker: p("M0,4 L3,4 L7,0.5 L7,11 L3,7.5 L0,7.5 Z M9,3 Q12,5.75 9,8.5 M11,1 Q16,5.75 11,10.5")?,
+            muted: p("M0,4 L3,4 L7,0.5 L7,11 L3,7.5 L0,7.5 Z M9,3 L13,8.5 M13,3 L9,8.5")?,
             heart: p("M6,10 L1.5,5.6 Q-0.8,2.7 2,1.2 Q4,-0.1 6,2.3 Q8,-0.1 10,1.2 Q12.8,2.7 10.5,5.6 Z")?,
             dislike: p("M6,10 L1.5,5.6 Q-0.8,2.7 2,1.2 Q4,-0.1 6,2.3 Q8,-0.1 10,1.2 Q12.8,2.7 10.5,5.6 Z M0,0 L12,11")?,
             wave: p("M0,4 Q2,0 4,4 Q6,8 8,4 Q10,0 12,4 M0,8 Q2,4 4,8 Q6,12 8,8 Q10,4 12,8")?,
@@ -56,7 +58,7 @@ impl App {
             logo: [p("M4.2,7.2 Q10.5,5.2 16,8.2")?, p("M4.9,10.6 Q10.2,9 14.9,11.5")?, p("M5.5,13.8 Q10,12.5 13.8,14.6")?],
             shuffle: sign("\u{E8B1}"), repeat: sign("\u{E8EE}"), once: sign("\u{E8ED}"),
         };
-        let mut a = App { gfx: g, m: Default::default(), theme: Theme::default(), accent: Rgb(0, 0, 0), glass: false, font: String::new(), icons, ring: None, started: Instant::now(), hidden: false, main, wheel: 0, card: Card::new(card).into(), menu: Menu::new(menu, sub).into(), menu_on: false, back: Back::default() };
+        let mut a = App { gfx: g, m: Default::default(), theme: Theme::default(), accent: Rgb(0, 0, 0), glass: false, font: String::new(), icons, ring: None, started: Instant::now(), hidden: false, main, wheel: 0, card: Card::new(card).into(), volume_popup: VolumePopup::new(volume_popup).into(), music_volume: crate::yamusic::VolumeState::new(), menu: Menu::new(menu, sub).into(), menu_on: false, back: Back::default() };
         a.look();
         Ok(a)
     }
@@ -102,18 +104,20 @@ impl App {
         crate::yamusic::command(&self.m, 4);
     }
 
-    fn change_volume(&self, step: f32) {
-        let (Some(app), main) = (self.m.process(), self.main.0 as isize) else { return };
-        std::thread::spawn(move || {
-            let v = volume::change(&app, step).map_or(-1, |v| (v * 1000.0) as isize);
-            unsafe { let _ = PostMessageW(Some(HWND(main as _)), WM_VOLUME, WPARAM(0), LPARAM(v)); }
-        });
+    fn change_volume(&mut self, steps: i32) {
+        self.music_volume.refresh(&self.m);
+        self.music_volume.step(&self.m, steps);
     }
+
+    fn set_music_volume(&mut self, value: u8) {
+        self.music_volume.set(&self.m, value);
+    }
+
 }
 
 fn link(to: PCWSTR) { unsafe { ShellExecuteW(None, w!("open"), to, None, None, SW_SHOWNORMAL); } }
 
-fn screen(h: HWND) -> RECT {
+pub(crate) fn screen(h: HWND) -> RECT {
     let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     unsafe { let _ = GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi); }
     mi.rcMonitor
@@ -121,6 +125,7 @@ fn screen(h: HWND) -> RECT {
 
 /// Desenha o que precisa e marca o proximo quadro; parado e escondido, nada fica marcado.
 fn frame(a: &mut App, all: &mut [Widget]) {
+    a.music_volume.refresh(&a.m);
     let mut next = all.iter_mut().map(|w| w.frame(a)).min().unwrap_or(u32::MAX);
     let mut c = a.card.borrow_mut();
     if let Some(w) = c.owner {
@@ -130,6 +135,7 @@ fn frame(a: &mut App, all: &mut [Widget]) {
         next = next.min(if c.moving() { 15 } else { 500 });
     }
     drop(c);
+    if a.volume_popup.borrow_mut().update(a, all) { next = next.min(100); }
     unsafe { if next == u32::MAX { let _ = KillTimer(Some(a.main), FRAME); } else { SetTimer(Some(a.main), FRAME, next.max(10), None); } }
 }
 
@@ -193,7 +199,7 @@ fn handle(a: &mut App, all: &mut Vec<Widget>, h: HWND, msg: u32, wp: WPARAM, lp:
             WM_TIMER => {}
             WM_HOTKEY => match wp.0 {
                 1 => { a.hidden = !a.hidden; for w in all.iter_mut() { w.place(a) } }
-                n => a.change_volume(if n == 2 { 0.05 } else { -0.05 }),
+                n => a.change_volume(if n == 2 { 5 } else { -5 }),
             },
             _ => return None,
         }
@@ -214,7 +220,7 @@ fn handle(a: &mut App, all: &mut Vec<Widget>, h: HWND, msg: u32, wp: WPARAM, lp:
                 a.wheel += (wp.0 >> 16) as i16 as i32;
                 let n = a.wheel / 24;
                 a.wheel -= n * 24;
-                if n != 0 { a.change_volume(n as f32 * 0.01) }
+                if n != 0 { a.change_volume(n) }
             }
             WM_RBUTTONUP => {
                 a.close_card(i);
@@ -225,6 +231,39 @@ fn handle(a: &mut App, all: &mut Vec<Widget>, h: HWND, msg: u32, wp: WPARAM, lp:
             WM_SETCURSOR => return Some(LRESULT(1)),
             _ => return None,
         }
+        frame(a, all);
+        return ok;
+    }
+    if a.volume_popup.borrow().hwnd == h {
+        let mut volume = a.volume_popup.borrow_mut();
+        let value = match msg {
+            WM_MOUSEMOVE => { track(); volume.drag(y) }
+            WM_MOUSELEAVE => None,
+            WM_LBUTTONDOWN => {
+                let v = volume.begin(y);
+                if v.is_some() { unsafe { SetCapture(h); } }
+                v
+            }
+            WM_LBUTTONUP => {
+                let v = volume.release(y);
+                if v.is_some() { unsafe { let _ = ReleaseCapture(); } }
+                v
+            }
+            WM_CAPTURECHANGED => { volume.cancel(); None }
+            WM_MOUSEWHEEL => {
+                drop(volume);
+                a.wheel += (wp.0 >> 16) as i16 as i32;
+                let n = a.wheel / 24;
+                a.wheel -= n * 24;
+                if n != 0 { a.change_volume(n) }
+                frame(a, all);
+                return ok;
+            }
+            WM_SETCURSOR => { unsafe { SetCursor(LoadCursorW(None, IDC_HAND).ok()); } return Some(LRESULT(1)); }
+            _ => return None,
+        };
+        drop(volume);
+        if let Some(v) = value { a.set_music_volume(v); }
         frame(a, all);
         return ok;
     }
@@ -274,7 +313,7 @@ pub fn run() -> Result<()> {
         let main = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("View Bar Spotify main"), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None)?;
         MAIN.store(main.0 as isize, Relaxed);
         let ask = CreateEventW(None, false, false, &HSTRING::from(ask_name(std::process::id())))?; // o botao direito no painel do fundo 3D pede a janela Personalizar
-        let mut a = App::new(main, window(class, w!("View Bar Spotify card"), false)?, window(class, w!("View Bar Spotify menu"), true)?, window(class, w!("View Bar Spotify submenu"), false)?)?;
+        let mut a = App::new(main, window(class, w!("View Bar Spotify card"), false)?, window(class, w!("YaMusic volume"), false)?, window(class, w!("View Bar Spotify menu"), true)?, window(class, w!("View Bar Spotify submenu"), false)?)?;
         let mut all = vec![];
         make_bars(&mut a, &mut all);
         a.keep_backdrop(true);

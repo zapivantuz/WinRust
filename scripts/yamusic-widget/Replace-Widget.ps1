@@ -1,4 +1,4 @@
-param([switch]$Restore)
+param([switch]$Restore, [switch]$Previous)
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'WinRust\spotify-widget'
 $installed = Join-Path $dir 'view-bar-spotify.exe'
@@ -8,7 +8,12 @@ $incoming = Join-Path $PSScriptRoot 'view-bar-spotify.exe'
 if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) {
     throw 'Install and enable the original View Bar Spotify in WinRust v0.9.0 first.'
 }
-if ($Restore) {
+if ($Restore -and $Previous) { throw 'Choose one restore mode.' }
+if ($Previous) {
+    $old = Get-ChildItem -LiteralPath $dir -Filter 'view-bar-spotify.previous.*.exe' -File | Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $old) { throw 'No previous version backup found.' }
+    $source = $old.FullName
+} elseif ($Restore) {
     if (-not (Test-Path -LiteralPath $backup -PathType Leaf)) { throw 'No original backup found.' }
     $source = $backup
 } else {
@@ -25,18 +30,26 @@ Start-Process -FilePath $installed -ArgumentList '--close' -Wait
 for ($i = 0; $i -lt 40 -and (Running); $i++) { Start-Sleep -Milliseconds 250 }
 if (Running) { throw 'Close View Bar Spotify manually and try again. No files replaced.' }
 
-if (-not $Restore -and -not (Test-Path -LiteralPath $backup)) {
+if (-not $Restore -and -not $Previous -and -not (Test-Path -LiteralPath $backup)) {
     Copy-Item -LiteralPath $installed -Destination $backup
 }
 $stage = Join-Path $dir 'view-bar-spotify.new.exe'
+$rollback = Join-Path $dir ('view-bar-spotify.previous.' + (Get-Date -Format 'yyyyMMddHHmmssfff') + '.exe')
+$replaced = $false
 try {
     Copy-Item -LiteralPath $source -Destination $stage -Force
     if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $stage).Hash) {
         throw 'Copy verification failed.'
     }
-    [System.IO.File]::Replace($stage, $installed, $null)
+    [System.IO.File]::Replace($stage, $installed, $rollback)
+    $replaced = $true
+} catch {
+    if (-not $replaced -and (Test-Path -LiteralPath $installed -PathType Leaf)) {
+        Start-Process -FilePath $installed -WorkingDirectory $dir
+    }
+    throw
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Force }
 }
 Start-Process -FilePath $installed -WorkingDirectory $dir
-if ($Restore) { Write-Host 'Original widget restored.' } else { Write-Host 'YaMusic widget installed. Enable WinRust control in YaMusic RS Plus.' }
+if ($Previous) { Write-Host 'Previous widget restored.' } elseif ($Restore) { Write-Host 'Original widget restored.' } else { Write-Host 'YaMusic widget installed. Enable WinRust control in YaMusic RS Plus.' }
