@@ -23,6 +23,7 @@ fn load() -> Option<Vec<(String, String)>> {
 }
 
 pub fn text(key: &str) -> Option<String> {
+    if key == "fundo" { return None; }
     CACHE.with_borrow_mut(|c| {
         // o fundo le umas 25 opcoes de cada vez: olha o disco uma vez so
         if c.seen.is_none_or(|s| s.elapsed() > Duration::from_millis(50)) {
@@ -71,13 +72,13 @@ fn write(values: &[(&str, Option<&str>)]) {
 fn is(key: &str, v: &str) -> bool { text(key).as_deref() == Some(v) }
 fn yes_no(key: &str, on: bool) { set(key, Some(if on { "sim" } else { "nao" })) }
 
-pub fn glass() -> bool { is("estilo", "glass") }
+pub fn glass() -> bool { false }
 pub fn set_glass(on: bool) { set("estilo", Some(if on { "glass" } else { "padrao" })) }
 /// Ondas e progresso na cor da capa.
 pub fn cover_color() -> bool { !is("cor", "barra") }
 pub fn set_cover_color(on: bool) { set("cor", Some(if on { "capa" } else { "barra" })) }
 /// Cartao com a capa grande ao passar o mouse.
-pub fn preview() -> bool { !is("previa", "nao") }
+pub fn preview() -> bool { false }
 pub fn set_preview(on: bool) { yes_no("previa", on) }
 /// Mostrar tambem navegadores e outros players; o Spotify tem prioridade.
 pub fn others() -> bool { !is("outros", "nao") }
@@ -85,7 +86,7 @@ pub fn set_others(on: bool) { yes_no("outros", on) }
 pub fn hotkeys() -> bool { !is("atalhos", "nao") }
 pub fn set_hotkeys(on: bool) { yes_no("atalhos", on) }
 /// So a capa e as ondas; abre com o mouse em cima.
-pub fn compact() -> bool { is("compacto", "sim") }
+pub fn compact() -> bool { false }
 pub fn set_compact(on: bool) { yes_no("compacto", on) }
 /// Segundos sem tocar ate sumir; 0 = nunca.
 pub fn hide_after() -> u64 { text("sumir").and_then(|v| v.parse().ok()).unwrap_or(30) }

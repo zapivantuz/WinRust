@@ -91,11 +91,12 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             let lifted = dragging.as_ref().is_some_and(|(d, _)| keys[i].as_ref() == Some(d));
             if lifted { winrust_common::dwrite::flush_text_frame(); }
             let x = if lifted {
-                let x = dragging.as_ref().map_or(0, |d| d.1).clamp(l.x0, (l.apps.0 - l.bw).max(l.x0));
+                let x = dragging.as_ref().map_or(0, |d| d.1).clamp(l.x0, (l.apps.0 - crate::yamusic_slot::width() - l.bw).max(l.x0));
                 SLIDE.with_borrow_mut(|v| if let Some(e) = v.iter_mut().find(|(k, _)| Some(k) == keys[i].as_ref()) { e.1 = x as f32 }); // dropping glides from here
                 x
             } else if settled || i == 0 { l.btn_pos(i as i32) } else { slide_x(&keys[i], l.btn_pos(i as i32)) };
             let bw = l.btn_width(i as i32);
+            if crate::yamusic_slot::width() > 0 && x + bw > l.apps.0 - crate::yamusic_slot::width() { continue; }
             let r = RECT { left: x, top, right: x + bw, bottom: bot };
             let labeled = show_labels() && i > 0 && !b.wins.is_empty() && bw > l.bw + sc(16);
             let act = b.wins.contains(&fg);

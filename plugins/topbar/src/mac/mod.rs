@@ -273,7 +273,7 @@ unsafe fn target_w() -> i32 {
 /// The same on a monitor `room` px wide, for the buttons in effect.
 pub(crate) unsafe fn fitted_w(room: i32) -> i32 {
     let (big, l) = (100_000, layout(100_000));
-    let w = apps_end(primary_n() as i32) + divider_room() + (big - l.apps.0);
+    let w = apps_end(primary_n() as i32) + divider_room() + crate::yamusic_slot::width() + (big - l.apps.0);
     w.min(room - sc(16))
 }
 

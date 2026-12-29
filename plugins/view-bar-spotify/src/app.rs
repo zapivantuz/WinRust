@@ -10,7 +10,7 @@ const WM_PICK: u32 = WM_APP + 4;
 const FRAME: usize = 1;
 const SLOW: usize = 2;
 
-pub struct Icons { pub prev: ID2D1PathGeometry, pub next: ID2D1PathGeometry, pub play: ID2D1PathGeometry, pub pause: ID2D1PathGeometry, pub arrow: ID2D1PathGeometry, pub note: ID2D1PathGeometry, pub logo: [ID2D1PathGeometry; 3], pub shuffle: Option<Text>, pub repeat: Option<Text>, pub once: Option<Text> }
+pub struct Icons { pub heart: ID2D1PathGeometry, pub dislike: ID2D1PathGeometry, pub wave: ID2D1PathGeometry, pub prev: ID2D1PathGeometry, pub next: ID2D1PathGeometry, pub play: ID2D1PathGeometry, pub pause: ID2D1PathGeometry, pub arrow: ID2D1PathGeometry, pub note: ID2D1PathGeometry, pub logo: [ID2D1PathGeometry; 3], pub shuffle: Option<Text>, pub repeat: Option<Text>, pub once: Option<Text> }
 
 pub struct App {
     pub gfx: Gfx, pub m: Arc<Snap>, pub theme: Theme, pub accent: Rgb, pub glass: bool, pub font: String, pub icons: Icons, pub ring: Option<ID2D1Bitmap>,
@@ -47,6 +47,9 @@ impl App {
         let fluent = g.font(&["Segoe Fluent Icons".into(), "Segoe MDL2 Assets".into()]);
         let sign = |s| g.text(s, &fluent, 13.0, false, None, 50.0, 1.0);
         let icons = Icons {
+            heart: p("M6,10 L1.5,5.6 Q-0.8,2.7 2,1.2 Q4,-0.1 6,2.3 Q8,-0.1 10,1.2 Q12.8,2.7 10.5,5.6 Z")?,
+            dislike: p("M6,10 L1.5,5.6 Q-0.8,2.7 2,1.2 Q4,-0.1 6,2.3 Q8,-0.1 10,1.2 Q12.8,2.7 10.5,5.6 Z M0,0 L12,11")?,
+            wave: p("M0,4 Q2,0 4,4 Q6,8 8,4 Q10,0 12,4 M0,8 Q2,4 4,8 Q6,12 8,8 Q10,4 12,8")?,
             prev: p("M0,0 H1.6 V9 H0 Z M9,0 V9 L2.4,4.5 Z")?, next: p("M0,0 V9 L6.6,4.5 Z M7.4,0 H9 V9 H7.4 Z")?,
             play: p("M0,0 V11 L9.5,5.5 Z")?, pause: p("M0,0 H3 V11 H0 Z M6,0 H9 V11 H6 Z")?, arrow: p("M0,0 L3.5,3.5 L0,7")?,
             note: p("M7,2 L17,0.5 V13.5 A3,2.6 0 1 1 15,11 V5 L9,6 V16 A3,2.6 0 1 1 7,13.5 Z")?,
@@ -61,7 +64,7 @@ impl App {
     /// Le o estilo escolhido e as cores da barra; true quando algo mudou.
     fn look(&mut self) -> bool {
         let (t, glass) = (theme::load(), settings::glass());
-        let accent = if settings::cover_color() { self.m.color.map(|c| cover::readable(c, t.bg)) } else { None }.unwrap_or(t.accent);
+        let accent = Rgb(230, 235, 65);
         if t == self.theme && glass == self.glass && accent == self.accent { return false }
         self.font = self.gfx.font(&t.fonts);
         (self.theme, self.glass, self.accent) = (t, glass, accent);
@@ -96,7 +99,7 @@ impl App {
     pub fn open_card(&mut self, w: usize) { self.card.borrow_mut().owner.replace(w); }
 
     pub fn open_player(&self) {
-        if self.m.spotify() { link(w!("spotify:")) } else if let Some(p) = self.m.process() { bars::focus(&p) }
+        crate::yamusic::command(&self.m, 4);
     }
 
     fn change_volume(&self, step: f32) {
@@ -132,7 +135,7 @@ fn frame(a: &mut App, all: &mut [Widget]) {
 
 fn make_bars(a: &mut App, all: &mut Vec<Widget>) {
     while all.len() < (1 + bars::others().len()).min(4) {
-        let Ok(h) = window(w!("ViewBarSpotify"), w!("View Bar Spotify"), false) else { return };
+        let Ok(h) = window(w!("YaMusicViewBarV1"), w!("View Bar Spotify"), false) else { return };
         let mut w = Widget::new(all.len(), h);
         w.on_media(a); // uma barra criada depois ja encontra a musica tocando
         all.push(w);
@@ -265,7 +268,7 @@ fn handle(a: &mut App, all: &mut Vec<Widget>, h: HWND, msg: u32, wp: WPARAM, lp:
 
 pub fn run() -> Result<()> {
     unsafe {
-        let class = w!("ViewBarSpotify");
+        let class = w!("YaMusicViewBarV1");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: GetModuleHandleW(None)?.into(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() });
         let close = CreateEventW(None, false, false, w!("ViewBarSpotify.rust.close"))?; // antes de tudo, para nenhum "off" se perder
         let main = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("View Bar Spotify main"), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None)?;
@@ -275,11 +278,11 @@ pub fn run() -> Result<()> {
         let mut all = vec![];
         make_bars(&mut a, &mut all);
         a.keep_backdrop(true);
-        if Motion::load() == Motion::Off { std::thread::spawn(crate::mirror::rescue); }
+        // No 3D backdrop or Spotify window manipulation in this variant.
         ALL.set(Some((a, all)));
         hotkeys::start(main);
         let to = main.0 as isize;
-        media::start(192, move |_| { let _ = PostMessageW(Some(HWND(to as _)), WM_MEDIA, WPARAM(0), LPARAM(0)); });
+        media::start(96, move |_| { let _ = PostMessageW(Some(HWND(to as _)), WM_MEDIA, WPARAM(0), LPARAM(0)); });
         SetTimer(Some(main), SLOW, 2000, None);
         let mut msg = MSG::default();
         loop {

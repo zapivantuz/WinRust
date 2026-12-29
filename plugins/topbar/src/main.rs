@@ -29,6 +29,7 @@ mod clip;
 mod rec; // screen recording into an MP4 file
 mod icon_contrast;
 mod system_theme;
+mod yamusic_slot;
 mod widgets; // the mods' widgets on the bar
 mod emoji;
 mod hist;
