@@ -1,0 +1,25 @@
+name: Build WinRust v0.9.1 customizable sidebar
+on:
+  push:
+    branches: [sidebar-customize-v0.9.1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  explorer:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test sidebar layout and visibility
+        run: cargo test --locked -p rust-explorer --bin rust-explorer --release ui::nav_
+      - name: Build Explorer
+        run: cargo build --locked -p rust-explorer --bin rust-explorer --release
+      - name: Package single-file offline installer
+        run: python scripts/sidebar-customize/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Install-WinRust-Sidebar-v0.9.1
+          path: dist/Install-WinRust-Sidebar.cmd

@@ -134,8 +134,8 @@ pub(crate) unsafe fn finish_nav_drag(h: HWND, x: i32, y: i32, i: usize, moving: 
 pub(crate) unsafe fn in_pane(h: HWND, x: i32, y: i32) -> bool {
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(h, &mut cr);
-    x >= 0 && x < cr.right && NAV.with_borrow(|rows| {
-        docked_drives(rows, cr.bottom, NAVSCROLL.get()).is_none_or(|(_, top)| y < top)
+    x >= 0 && x < cr.right && y >= 0 && y < nav_customize::view_height(cr.bottom) && NAV.with_borrow(|rows| {
+        docked_drives(rows, nav_customize::view_height(cr.bottom), NAVSCROLL.get()).is_none_or(|(_, top)| y < top)
     })
 }
 
@@ -143,10 +143,15 @@ pub(crate) unsafe fn in_pane(h: HWND, x: i32, y: i32) -> bool {
 pub(crate) fn drag_gap(y: i32, range: std::ops::Range<usize>) -> usize {
     let mut top = sc(8) - NAVSCROLL.get();
     NAV.with_borrow(|n| {
-        let mut gap = 0;
+        let visible = nav_customize::mask(n);
+        let mut gap = range.clone().find(|&i| visible.get(i).copied().unwrap_or(false)).map_or(0, |i| i - range.start);
         for (i, it) in n.iter().enumerate().take(range.end) {
+            if !visible[i] { continue; }
             let hgt = nav_h(it);
-            if range.contains(&i) && y >= top + hgt / 2 { gap += 1; }
+            if range.contains(&i) {
+                if y < top + hgt / 2 { return i - range.start; }
+                gap = i + 1 - range.start;
+            }
             top += hgt;
         }
         gap
@@ -207,6 +212,7 @@ pub fn set_onedrive_hidden(hide: bool) -> std::io::Result<()> {
 /// Update pins without rescanning the drives and portable devices.
 pub fn nav_refresh_pins() {
     if NAVWND.get() == 0 { return; }
+    if nav_customize::reload() { NAVHOT.set(-1); nav_dirty(); }
     nav_follow();
     if labels::reload() {
         nav_refresh();
@@ -249,7 +255,7 @@ pub fn nav_at(y: i32) -> Option<(usize, PathBuf)> { nav_hit(y).and_then(|i| nav_
 
 /// A folder dropped on an empty part of the pane (the Quick access heading, the space around the items) is pinned there.
 pub fn nav_pin_zone(y: i32) -> bool {
-    y >= 0 && match nav_row_at(y) {
+    y >= 0 && !nav_customize::footer_at(NAVWND.get() as HWND, y) && match nav_row_at(y) {
         None => true,
         Some(i) => NAV.with_borrow(|n| n.get(i).is_some_and(|it| it.sec == Some(Section::Quick))),
     }

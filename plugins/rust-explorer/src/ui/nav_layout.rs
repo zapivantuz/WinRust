@@ -113,13 +113,13 @@ pub(crate) fn nav_clamp(cur: i32, by: i32, content: i32, view: i32) -> i32 {
 
 /// The height of all the rows with the space around them (px).
 pub(crate) fn nav_content() -> i32 {
-    NAV.with_borrow(|n| n.iter().map(nav_h).sum::<i32>()) + sc(16)
+    NAV.with_borrow(|n| nav_customize::mask(n).into_iter().zip(n).filter(|(on, _)| *on).map(|(_, it)| nav_h(it)).sum::<i32>()) + sc(16)
 }
 
 pub(crate) unsafe fn nav_scroll(hwnd: HWND, by: i32) {
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut cr);
-    let s = nav_clamp(NAVSCROLL.get(), by, nav_content(), cr.bottom);
+    let s = nav_clamp(NAVSCROLL.get(), by, nav_content(), nav_customize::view_height(cr.bottom));
     if NAVSCROLL.replace(s) != s { InvalidateRect(hwnd, ptr::null(), 0); }
 }
 
@@ -127,20 +127,23 @@ pub(crate) unsafe fn nav_scroll(hwnd: HWND, by: i32) {
 /// the pane. They rejoin the scrolling list once it reaches them, so commands
 /// below the drives remain reachable. Very short panes scroll as one list.
 pub(crate) fn docked_drives(rows: &[NavItem], height: i32, scroll: i32) -> Option<(usize, i32)> {
-    let first = rows.iter().position(|it| this_pc(&it.path))?;
+    let visible = nav_customize::mask(rows);
+    let first = rows.iter().enumerate().position(|(i, it)| visible[i] && this_pc(&it.path))?;
     let count = rows[first..].iter().position(|it| it.path.as_os_str() == MAPDRIVE)?;
     if count <= 1 { return None; }
-    let top = height - sc(8) - rows[first..first + count].iter().map(nav_h).sum::<i32>();
+    let top = height - sc(8) - rows[first..first + count].iter().zip(&visible[first..first + count]).filter(|(_, on)| **on).map(|(it, _)| nav_h(it)).sum::<i32>();
     if top < sc(8 + compact::cur().nav_row * 2) { return None; }
-    let normal = sc(8) - scroll + rows[..first].iter().map(nav_h).sum::<i32>();
+    let normal = sc(8) - scroll + rows[..first].iter().zip(&visible[..first]).filter(|(_, on)| **on).map(|(it, _)| nav_h(it)).sum::<i32>();
     (normal > top).then_some((first, top))
 }
 
 /// Drawing, opening a folder and dropping files must all use the same visible rows.
 pub(crate) fn pane_rows(rows: &[NavItem], height: i32, scroll: i32) -> impl Iterator<Item = (usize, &NavItem, i32)> {
     let dock = docked_drives(rows, height, scroll);
+    let visible = nav_customize::mask(rows);
     let mut y = sc(8) - scroll;
     rows.iter().enumerate().filter_map(move |(i, it)| {
+        if !visible[i] { return None; }
         if let Some((_, pos)) = dock.filter(|&(first, _)| i == first) { y = pos; }
         let top = y;
         y += nav_h(it);
@@ -163,7 +166,7 @@ pub(crate) fn nav_hit(y: i32) -> Option<usize> {
     let mut cr = RECT::default();
     let hwnd = NAVWND.get() as HWND;
     if !hwnd.is_null() { unsafe { GetClientRect(hwnd, &mut cr); } }
-    NAV.with_borrow(|n| hit_row(n, y, cr.bottom, NAVSCROLL.get()))
+    NAV.with_borrow(|n| hit_row(n, y, nav_customize::view_height(cr.bottom), NAVSCROLL.get()))
 }
 
 /// Any row under y: a section heading too.
@@ -171,8 +174,9 @@ pub(crate) fn nav_row_at(y: i32) -> Option<usize> {
     let mut cr = RECT::default();
     let hwnd = NAVWND.get() as HWND;
     if !hwnd.is_null() { unsafe { GetClientRect(hwnd, &mut cr); } }
-    if y < 0 || y >= cr.bottom { return None; }
-    NAV.with_borrow(|n| pane_rows(n, cr.bottom, NAVSCROLL.get()).find_map(|(i, it, top)| (y >= top && y < top + nav_h(it)).then_some(i)))
+    let height = nav_customize::view_height(cr.bottom);
+    if y < 0 || y >= height { return None; }
+    NAV.with_borrow(|n| pane_rows(n, height, NAVSCROLL.get()).find_map(|(i, it, top)| (y >= top && y < top + nav_h(it)).then_some(i)))
 }
 
 #[cfg(test)]

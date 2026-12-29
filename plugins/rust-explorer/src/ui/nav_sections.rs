@@ -54,12 +54,10 @@ pub(crate) unsafe fn paint_heading(dc: HDC, it: &NavItem, i: usize, y: i32, righ
     text(dc, chevron, rc(right - sc(22), y + sc(6), right - sc(2), y + sc(compact::cur().nav_head)), ink, DT_CENTER);
 }
 
-pub fn nav_init(h: HWND) {
-    NAVWND.set(h as isize);
-    NAVPINHOT.set(false);
+pub(super) fn nav_rows(all: bool) -> (Vec<NavItem>, usize) {
     let mut v = vec![head(Section::Quick, pins::heading())];
     let mut pin_count = 0;
-    if !section_folded(Section::Quick) {
+    if all || !section_folded(Section::Quick) {
         v.push(NavItem { title: crate::home_label().into(), path: PathBuf::from(crate::HOME), glyph: "\u{E80F}", cap: None, sec: None });
         let rows = pin_rows();
         pin_count = rows.len();
@@ -72,27 +70,27 @@ pub fn nav_init(h: HWND) {
         if !favorites.is_empty() {
             let folded = labels::folded();
             v.push(NavItem { title: labels::favorites_label().into(), path: FAVORITES.into(), glyph: if folded { "\u{E76C}" } else { "\u{E70D}" }, cap: None, sec: None });
-            if !folded { v.extend(favorites.into_iter().map(|p| NavItem { title: label(&p), path: p, glyph: FAVORITE_GLYPH, cap: None, sec: None })); }
+            if all || !folded { v.extend(favorites.into_iter().map(|p| NavItem { title: label(&p), path: p, glyph: FAVORITE_GLYPH, cap: None, sec: None })); }
         }
         v.push(NavItem { title: t!("Корзина", "Recycle Bin", ar: "سلة المحذوفات", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통", uk: "Кошик", pl: "Kosz").into(), path: PathBuf::from(crate::BIN), glyph: "\u{E74D}", cap: None, sec: None });
         v.push(NavItem { title: pc_label().into(), path: THIS_PC.into(), glyph: "\u{E7F4}", cap: None, sec: None });
     }
     let drives = drive_inventory();
     v.push(head(Section::Drives, drives_label()));
-    if !section_folded(Section::Drives) {
+    if all || !section_folded(Section::Drives) {
         v.extend(drives.iter().filter(|d| d.icon != SIID_DRIVENET).map(drive_item));
     }
     let devices = crate::sh::portable_device_list();
     if !devices.is_empty() {
         v.push(head(Section::Devices, devices_label()));
-        if !section_folded(Section::Devices) {
+        if all || !section_folded(Section::Devices) {
             for d in &devices {
                 v.push(NavItem { title: d.name.clone(), path: d.path.clone(), glyph: "\u{E8EA}", cap: None, sec: None });
             }
         }
     }
     v.push(head(Section::Network, network_label()));
-    if !section_folded(Section::Network) {
+    if all || !section_folded(Section::Network) {
         v.push(NavItem { title: t!("Компьютеры в сети", "Network computers", ar: "أجهزة الشبكة", ja: "ネットワークのコンピューター", pt: "Computadores da rede", zh: "网络计算机", cs: "Počítače v síti", es: "Equipos de la red", de: "Netzwerkcomputer", fr: "Ordinateurs du réseau", tr: "Ağdaki bilgisayarlar", tw: "網路電腦", ko: "네트워크 컴퓨터", uk: "Комп'ютери в мережі", pl: "Komputery w sieci").into(), path: crate::NETWORK.into(), glyph: "\u{E968}", cap: None, sec: None });
         v.extend(drives.iter().filter(|d| d.icon == SIID_DRIVENET).map(drive_item));
         for d in wsl_distros() {
@@ -101,8 +99,15 @@ pub fn nav_init(h: HWND) {
         v.push(NavItem { title: t!("Подключить сетевой диск…", "Map network drive…", ar: "تعيين محرك أقراص الشبكة…", ja: "ネットワーク ドライブの割り当て…", pt: "Mapear unidade de rede…", zh: "映射网络驱动器…", es: "Conectar a unidad de red…", fr: "Connecter un lecteur réseau…", ko: "네트워크 드라이브 연결…", tw: "連線網路磁碟機…", uk: "Підключити мережевий диск…", de: "Netzlaufwerk verbinden…", pl: "Mapuj dysk sieciowy…").into(), path: PathBuf::from(MAPDRIVE), glyph: "\u{E710}", cap: None, sec: None });
     }
     set_save_row(&mut v, place_to_save().is_some());
-    DRIVES.set(drives);
-    DEVICES.set(devices);
+    if !all { DRIVES.set(drives); DEVICES.set(devices); }
+    (v, pin_count)
+}
+
+pub fn nav_init(h: HWND) {
+    NAVWND.set(h as isize);
+    NAVPINHOT.set(false);
+    nav_customize::reload();
+    let (v, pin_count) = nav_rows(false);
     nav_icons::ask_again();
     PIN_COUNT.set(pin_count);
     NAV.with_borrow_mut(|n| *n = v);

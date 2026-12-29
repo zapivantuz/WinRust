@@ -37,9 +37,13 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
     let gap_line = |dc: HDC, y: i32| fill(dc, rc(sc(24), y - sc(1), cr.right - sc(24), y + sc(1)), pal().accent, sc(1));
     let spacing = compact::cur();
     let right = cr.right - sc(8) - nav_bar::room(&cr); // where the rows end
+    let content_height = nav_customize::view_height(cr.bottom);
+    let saved = SaveDC(dc);
+    if saved != 0 { IntersectClipRect(dc, 0, 0, cr.right, content_height); }
     NAV.with_borrow(|n| {
-        let here = n.iter().enumerate().filter(|(_, it)| !it.path.as_os_str().is_empty() && is_inside(&cur, &it.path.to_string_lossy().to_lowercase())).max_by_key(|(_, it)| (it.path.as_os_str().len(), it.glyph != FAVORITE_GLYPH)).map(|(i, _)| i);
-        for (i, it, y) in pane_rows(n, cr.bottom, NAVSCROLL.get()) {
+        let visible = nav_customize::mask(n);
+        let here = n.iter().enumerate().filter(|(i, it)| visible[*i] && !it.path.as_os_str().is_empty() && is_inside(&cur, &it.path.to_string_lossy().to_lowercase())).max_by_key(|(_, it)| (it.path.as_os_str().len(), it.glyph != FAVORITE_GLYPH)).map(|(i, _)| i);
+        for (i, it, y) in pane_rows(n, content_height, NAVSCROLL.get()) {
             if this_pc(&it.path) { fill(dc, rc(sc(12), y, cr.right - sc(12), y + 1), pal().line, 0); }
             if it.path.as_os_str().is_empty() {
                 paint_heading(dc, it, i, y, right, hot, pin_hot, f_head, f_glyph);
@@ -70,13 +74,13 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
             }
             SelectObject(dc, f_txt);
             let mut end = r.right - sc(8);
-            if own.is_none() && icon >= 0 && is_pin(i) {
-                // its icon no longer says that it is pinned: a small pin at the end does, as in Explorer
+            // A separate control: does not open or unpin/delete the actual folder.
+            if hot == i as i32 && dragged.is_none() {
                 SelectObject(dc, f_pin);
-                text(dc, "\u{E840}", rc(end - sc(16), line.top, end, line.bottom), pal().dim, DT_CENTER);
+                text(dc, "\u{E840}", nav_customize::pin_rect(right, line.top, line.bottom), pal().text, DT_CENTER);
                 SelectObject(dc, f_txt);
-                end -= sc(18);
             }
+            end -= sc(22);
             if let Some(c) = label.filter(|_| inset == 0) { spot(dc, end - sc(8), (line.top + line.bottom) / 2, c); end -= sc(18); }
             text(dc, &it.title, rc(line.left + sc(48), line.top, end, line.bottom), mix(pal().dim, pal().text, ta.max(th)), DT_LEFT);
             if let Some(drive) = it.cap {
@@ -91,7 +95,9 @@ pub(crate) unsafe fn paint_nav(hwnd: HWND) {
             }
         }
     });
+    if saved != 0 { RestoreDC(dc, saved); }
     nav_bar::paint(dc, &cr);
+    nav_customize::paint_footer(dc, &cr, f_txt, f_glyph);
     let grip = hv(4999, NAV_DRAG.get().is_some() || NAV_GRIP_HOT.get());
     let gw = if grip > 0.05 { sc(2).max(2) } else { 1 };
     fill(dc, rc(cr.right - gw, 0, cr.right, cr.bottom), mix(pal().line, pal().accent, grip), 0); // hairline/splitter between the pane and the list
@@ -169,7 +175,9 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             if nav_bar::drag(h, y) { return 0; }
             let grip = NAVDRAG.get().is_none() && nav_on_grip(h, x);
-            let bar = nav_bar::point(h, NAVDRAG.get().is_none() && nav_bar::hit(h, x));
+            let footer = nav_customize::footer_at(h, y);
+            nav_customize::hover_footer(h, footer && !grip);
+            let bar = nav_bar::point(h, !footer && NAVDRAG.get().is_none() && nav_bar::hit(h, x));
             let k = if grip || bar { -1 } else { nav_row_at(y).map_or(-1, |i| i as i32) };
             let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
             TrackMouseEvent(&mut tme);
@@ -185,6 +193,7 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_MOUSELEAVE => {
             NAVHOT.set(-1);
+            nav_customize::hover_footer(h, false);
             NAV_GRIP_HOT.set(false);
             nav_bar::point(h, false);
             InvalidateRect(h, ptr::null(), 0);
@@ -239,8 +248,12 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 SetCapture(h);
                 SetCursor(LoadCursorW(ptr::null_mut(), IDC_SIZEWE));
                 InvalidateRect(h, ptr::null(), 0);
+            } else if nav_customize::footer_at(h, y) {
+                nav_customize::open_menu(h);
             } else if nav_bar::hit(h, x) {
                 nav_bar::press(h, y);
+            } else if nav_customize::click_pin(h, x, y) {
+                return 0;
             } else if let Some(i) = nav_row_at(y) {
                 if let Some(sec) = NAV.with_borrow(|n| n.get(i).and_then(|it| it.sec)) {
                     set_section_folded(sec, !section_folded(sec));

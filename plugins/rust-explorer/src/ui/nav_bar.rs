@@ -23,7 +23,7 @@ unsafe fn client(h: HWND) -> RECT {
 
 /// How much earlier the rows end (px): 0 when they all fit.
 pub(crate) fn room(cr: &RECT) -> i32 {
-    if bar_of(nav_content(), cr.bottom).thumb(0).is_some() { sc(NAV_GRIP + STRIP_W) - sc(8) } else { 0 }
+    if bar_of(nav_content(), nav_customize::view_height(cr.bottom)).thumb(0).is_some() { sc(NAV_GRIP + STRIP_W) - sc(8) } else { 0 }
 }
 
 /// `x` (client) is on the bar's strip.
@@ -35,7 +35,7 @@ pub(crate) unsafe fn hit(h: HWND, x: i32) -> bool {
 
 /// The thumb: thin at rest, wider while it is pointed at or held.
 pub(crate) unsafe fn paint(dc: HDC, cr: &RECT) {
-    let Some((top, bottom)) = bar_of(nav_content(), cr.bottom).thumb(NAVSCROLL.get()) else { return };
+    let Some((top, bottom)) = bar_of(nav_content(), nav_customize::view_height(cr.bottom)).thumb(NAVSCROLL.get()) else { return };
     let held = GRAB.get().is_some();
     let lit = hv(4998, held || HOT.get());
     let w = sc(4) + (sc(4) as f32 * lit).round() as i32;
@@ -51,7 +51,7 @@ pub(crate) unsafe fn point(h: HWND, on: bool) -> bool {
 
 pub(crate) unsafe fn press(h: HWND, y: i32) {
     let at = NAVSCROLL.get();
-    match bar_of(nav_content(), client(h).bottom).press(at, y) {
+    match bar_of(nav_content(), nav_customize::view_height(client(h).bottom)).press(at, y) {
         Some(Press::Grab(grab)) => {
             GRAB.set(Some(grab));
             SetCapture(h);
@@ -65,7 +65,7 @@ pub(crate) unsafe fn press(h: HWND, y: i32) {
 /// The pointer moved to height `y`: true while it holds the thumb.
 pub(crate) unsafe fn drag(h: HWND, y: i32) -> bool {
     let Some(grab) = GRAB.get() else { return false };
-    nav_scroll(h, bar_of(nav_content(), client(h).bottom).drag(grab, y) - NAVSCROLL.get());
+    nav_scroll(h, bar_of(nav_content(), nav_customize::view_height(client(h).bottom)).drag(grab, y) - NAVSCROLL.get());
     true
 }
 

@@ -31,6 +31,7 @@ mod chrome_menu;
 mod nav_pins;
 mod drives;
 mod nav_sections;
+mod nav_customize;
 pub(crate) mod drive_tiles;
 mod nav_bar;
 mod nav_layout;
