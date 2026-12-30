@@ -131,7 +131,7 @@ pub(super) unsafe fn click_pin(h: HWND, x: i32, y: i32) -> bool {
     let mut cr = RECT::default();
     GetClientRect(h, &mut cr);
     let right = cr.right - sc(8) - nav_bar::room(&cr);
-    let target = NAV.with_borrow(|rows| {
+    let target = nav_pins::NAV.with_borrow(|rows| {
         let (i, _, _) = pane_rows(rows, view_height(cr.bottom), NAVSCROLL.get()).find(|(_, it, top)| {
             it.sec.is_none() && !it.path.as_os_str().is_empty() && inside(&pin_rect(right, *top, *top + sc(compact::cur().nav_row)), x, y)
         })?;
